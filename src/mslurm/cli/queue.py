@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import json
+import os
+import shlex
 import shutil
 import subprocess
+import sys
+from dataclasses import asdict
 
 from mslurm import MslurmError
 from mslurm.cli.common import each_cluster, load_config
-from mslurm.config import Config
+from mslurm.config import CACHE_DIR, Config
 from mslurm.ids import JobRef
 from mslurm.slurm import SACCT_FIELDS, SQUEUE_FORMAT, Job, merge_jobs, parse_sacct, parse_squeue, sacct_since, state_rank
 from mslurm.ssh import Remote
 from mslurm.table import format_table
 
 SEPARATOR = "__MSLURM_SACCT__"
+CACHE_PATH = os.path.join(CACHE_DIR, "queue.json")  # last `mq` result per cluster, so pickers open at once
 HEADERS = ["ID", "NAME", "STATE", "PARTITION", "GPUS", "ELAPSED", "LIMIT", "NODE/REASON"]
 
 
@@ -24,6 +30,11 @@ def add_parser(sub):
     p.add_argument("--all", action="store_true", help="finished jobs from the last 30 days")
     p.add_argument("--active", action="store_true", help="only running and pending jobs")
     p.set_defaults(run=run)
+    # What the fzf pickers reload from in the background; no help, so it stays out of `mslurm -h`.
+    p = sub.add_parser("_mq-table")
+    p.add_argument("-M", "--cluster", action="append")
+    p.add_argument("--active", action="store_true")
+    p.set_defaults(run=run_table)
 
 
 def fetch(cluster, since: str) -> list[Job]:
@@ -38,12 +49,40 @@ def fetch(cluster, since: str) -> list[Job]:
 
 def collect(cfg: Config, names: list[str] | None, since: str = "1d", active: bool = False) -> list[tuple[str, Job]]:
     """(cluster, job) over all clusters: running, then pending, then finished; newest first within each."""
-    clusters = cfg.select(names)
-    results = each_cluster(clusters, lambda c: fetch(c, since))
-    jobs = [(c.name, j) for c in clusters for j in results.get(c.name, []) if j.active or not active]
+    results = each_cluster(cfg.select(names), lambda c: fetch(c, since))
+    if since == "1d":
+        _write_cache(results)
+    return _select(results, cfg, names, active)
+
+
+def cached(cfg: Config, names: list[str] | None, active: bool = False) -> list[tuple[str, Job]]:
+    """What the last `collect` saw, in the same order; [] without a cache."""
+    return _select(_read_cache(), cfg, names, active)
+
+
+def _select(by_cluster: dict[str, list[Job]], cfg: Config, names, active: bool) -> list[tuple[str, Job]]:
+    jobs = [(c.name, j) for c in cfg.select(names) for j in by_cluster.get(c.name, []) if j.active or not active]
     jobs.sort(key=lambda cj: cj[1].submit, reverse=True)  # stable: ties keep each cluster's id order
     jobs.sort(key=lambda cj: state_rank(cj[1].state))
     return jobs
+
+
+def _read_cache() -> dict[str, list[Job]]:
+    try:
+        with open(CACHE_PATH) as f:
+            return {name: [Job(**j) for j in jobs] for name, jobs in json.load(f).items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _write_cache(results: dict[str, list[Job]]) -> None:
+    """Replace the clusters that answered; a cluster that failed keeps its last rows."""
+    data = {name: [asdict(j) for j in jobs] for name, jobs in {**_read_cache(), **results}.items()}
+    os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+    tmp = f"{CACHE_PATH}.{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, CACHE_PATH)
 
 
 def table(jobs: list[tuple[str, Job]]) -> str:
@@ -55,15 +94,26 @@ def table(jobs: list[tuple[str, Job]]) -> str:
 
 
 def pick(cfg: Config, names: list[str] | None, *, active: bool, multi: bool = False) -> list[tuple[JobRef, Job]]:
-    """Choose jobs with fzf from the mq listing; [] when nothing is chosen."""
+    """Choose jobs with fzf from the mq listing; [] when nothing is chosen.
+
+    With a cache, fzf opens on it at once and swaps in fresh results when they arrive.
+    """
     if not shutil.which("fzf"):
         raise MslurmError("fzf is not installed; pass a job id (cluster:jobid) instead")
-    jobs = collect(cfg, names, active=active)
+    args = ["fzf", "--layout=reverse", "--header-lines=1", "--no-sort", *(["--multi"] if multi else [])]
+    jobs = cached(cfg, names, active)
+    if jobs:
+        refresh = [sys.executable, "-m", "mslurm", "_mq-table", *(["--active"] if active else [])]
+        for name in names or []:
+            refresh += ["-M", name]
+        # On `load` (the cached rows are in), not `start`, which would drop them; once, or every reload re-fires it.
+        args += ["--bind", f"load:unbind(load)+reload-sync({shlex.join(refresh)} 2>/dev/null)"]
+    else:
+        jobs = collect(cfg, names, active=active)
     if not jobs:
         raise MslurmError("no running or pending jobs" if active else "no jobs")
-    by_ref = {f"{name}:{j.id}": (JobRef(name, j.id), j) for name, j in jobs}
-    args = ["fzf", "--layout=reverse", "--header-lines=1", "--no-sort", *(["--multi"] if multi else [])]
     proc = subprocess.run(args, input=table(jobs), stdout=subprocess.PIPE, text=True)
+    by_ref = {f"{name}:{j.id}": (JobRef(name, j.id), j) for name, j in jobs + cached(cfg, names)}
     chosen = [line.split()[0] for line in proc.stdout.splitlines() if line.strip()]
     return [by_ref[c] for c in chosen if c in by_ref]
 
@@ -76,4 +126,11 @@ def run(args) -> int:
         print("no jobs" if not args.active else "no running or pending jobs")
         return 0
     print(table(jobs))
+    return 0
+
+
+def run_table(args) -> int:
+    cfg = load_config()
+    collect(cfg, args.cluster)
+    print(table(cached(cfg, args.cluster, args.active)))  # cached: keeps the rows of a cluster that did not answer
     return 0

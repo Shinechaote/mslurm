@@ -21,7 +21,7 @@ def test_clean_script_only_deletes_when_asked():
     assert "-name '.tmp-*'" in wet
 
 
-def test_mq_lists_running_then_pending_then_finished_across_clusters(monkeypatch):
+def test_mq_lists_running_then_pending_then_finished_across_clusters(monkeypatch, tmp_path):
     from mslurm.cli import queue
     from mslurm.slurm import Job
 
@@ -35,9 +35,11 @@ def test_mq_lists_running_then_pending_then_finished_across_clusters(monkeypatch
             return [type("C", (), {"name": n})() for n in ("a", "b")]
 
     monkeypatch.setattr(queue, "fetch", lambda c, since: jobs[c.name])
+    monkeypatch.setattr(queue, "CACHE_PATH", str(tmp_path / "queue.json"))
     got = [(n, j.id) for n, j in queue.collect(Cfg(), None)]
     assert got == [("b", "9"), ("b", "8"), ("a", "2"), ("a", "1")]
     assert [(n, j.id) for n, j in queue.collect(Cfg(), None, active=True)] == got[:3]
+    assert [(n, j.id) for n, j in queue.cached(Cfg(), None)] == got  # written by collect, same order
 
 
 def test_wandb_url_pattern_skips_colour_codes():
