@@ -26,6 +26,10 @@ Issues = "https://github.com/huterguier/mslurm/issues"
 
 [project.scripts]
 mslurm = "mslurm.__main__:main"
+mq = "mslurm.__main__:mq"
+mf = "mslurm.__main__:mf"
+mc = "mslurm.__main__:mc"
+mwb = "mslurm.__main__:mwb"
 
 [dependency-groups]
 dev = ["pytest>=8"]

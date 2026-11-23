@@ -1,7 +1,7 @@
 from mslurm.__main__ import build_parser
 from mslurm.cli.clean import _script
 
-COMMANDS = ("submit", "queue", "logs", "show", "cancel", "pull", "info", "clean", "ssh", "init")
+COMMANDS = ("submit", "run", "sweep", "join", "mq", "mf", "mwb", "show", "mc", "pull", "info", "clean", "ssh", "init")
 
 
 def test_every_command_is_registered():
@@ -19,3 +19,31 @@ def test_clean_script_only_deletes_when_asked():
     assert "rm -rf" not in dry
     assert 'rm -rf -- "$d"' in wet
     assert "-name '.tmp-*'" in wet
+
+
+def test_mq_lists_running_then_pending_then_finished_across_clusters(monkeypatch):
+    from mslurm.cli import queue
+    from mslurm.slurm import Job
+
+    jobs = {
+        "a": [Job("1", "x", "COMPLETED", "p", submit="2026-01-03"), Job("2", "x", "PENDING", "p", submit="2026-01-01")],
+        "b": [Job("9", "x", "RUNNING", "p", submit="2026-01-02"), Job("8", "x", "PENDING", "p", submit="2026-01-04")],
+    }
+
+    class Cfg:
+        def select(self, names):
+            return [type("C", (), {"name": n})() for n in ("a", "b")]
+
+    monkeypatch.setattr(queue, "fetch", lambda c, since: jobs[c.name])
+    got = [(n, j.id) for n, j in queue.collect(Cfg(), None)]
+    assert got == [("b", "9"), ("b", "8"), ("a", "2"), ("a", "1")]
+    assert [(n, j.id) for n, j in queue.collect(Cfg(), None, active=True)] == got[:3]
+
+
+def test_wandb_url_pattern_skips_colour_codes():
+    import re
+
+    from mslurm.cli.wandb_link import URL_RE
+
+    line = "wandb: 🚀 View run fancy-42 at: \x1b[34m\x1b[4mhttps://wandb.ai/ent/proj/runs/abc123\x1b[0m"
+    assert re.findall(URL_RE, line) == ["https://wandb.ai/ent/proj/runs/abc123"]

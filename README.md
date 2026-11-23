@@ -25,7 +25,7 @@ required; `mslurm init` writes a commented example with every key.
 default: alpha
 clusters:
   alpha:
-    host: alpha               # ssh host or ~/.ssh/config alias
+    host: alpha               # ssh host or ~/.ssh/config alias; `local` for this machine
     scratch: ~/mslurm         # where code snapshots and job dirs go on the cluster
     account: my-account       # put into every #SBATCH header
     partition: main
@@ -45,12 +45,13 @@ clusters:
 mslurm submit -G 3090 -t 2h -- python train.py --lr 1e-3     # from inside a git repo
 mslurm submit -M alpha -a 0-9 -- python sweep.py               # array job on a named cluster
 mslurm submit job.sh -- arg1                                  # your own sbatch script
-mslurm queue                    # running, pending and recently finished jobs on all clusters
-mslurm logs alpha:154980 -f       # follow the output
+mq                              # running, then pending, then recently finished jobs on all clusters
+mf                                # pick a job with fzf and follow its output (or: mf alpha:154980)
+mwb                            # pick a job with fzf and print its wandb run link (or: mwb alpha:154980)
 mslurm show alpha:154980
 mslurm pull alpha:154980          # outputs -> ./runs/alpha/154980/, never into the source tree
 mslurm pull alpha:154980 .        # outputs only, merged into the cwd (no logs or batch script)
-mslurm cancel alpha:154980
+mc                                # pick running/pending jobs with fzf (TAB for several) and cancel them (or: mc alpha:154980)
 mslurm clean                    # old job dirs and unused code snapshots (asks first)
 mslurm ssh alpha                  # a shell, useful once for hosts that need 2FA
 ```
@@ -64,6 +65,32 @@ Short flags mean what they mean for `sbatch`: `-M` cluster, `-J` job name,
 `-t 2h` and `-G 3090:2` (an alias from `clusters.yaml`, expanded to a gres type).
 Anything else goes through `--sbatch`, repeatable, e.g. `--sbatch=--exclusive`,
 or through a script's own `#SBATCH` lines.
+
+## Runs, sweeps and joins
+
+For projects with a uv venv, `mslurm run`, `mslurm sweep` and `mslurm join` submit the project's
+`mslurm_job.bash` (repository root) instead of a raw command. The file holds only what is project specific:
+
+```sh
+case "$MSLURM_ARGS" in                       # run args, or the sweep yaml and its command
+    *dexmimicgen*) mslurm_venv --no-default-groups --group dexmimicgen ;;
+    *) mslurm_venv --no-default-groups --group mimicgen ;;
+esac
+mslurm_exec python -m csil.main "$@"         # agent in a sweep, the command otherwise
+```
+
+```sh
+mslurm run -M ias -q scavenger -- configs/x.yaml seed=1       # one run
+mslurm sweep -M ias:10 -M local:5 sweeps/grid.yaml            # create a wandb sweep, 10 agents on ias, 5 locally
+mslurm sweep -M ias:4 --sweep ent/proj/id sweeps/grid.yaml    # more agents for an existing sweep
+mslurm join ent/proj/id -M ias -- configs/x.yaml seed=7       # one run added to a sweep
+```
+
+`mslurm_venv UV-SYNC-ARGS` uses `<scratch>/venvs/<project>-<hash of uv.lock and args>`, built by the first job
+and never synced again, with the project imported from the job dir (`PYTHONPATH`). The job also gets
+`MSLURM_TASK` (`<arrayjob>_<task>` or the job id, stable across requeues) and `MSLURM_QOS` for resuming
+preempted runs, and `--requeue --open-mode=append`. `-q` is dropped on clusters whose `qos_choices` lack it;
+`array_limit` caps how many agents of one sweep run at once.
 
 ## How a submit works
 

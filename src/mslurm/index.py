@@ -2,7 +2,7 @@
 
 It holds metadata only: what was submitted, from where, at which commit. Job
 state always comes from the cluster, so losing this file loses nothing that
-`mslurm queue` cannot show; it just makes bare ids and `mslurm pull` less convenient.
+`mq` cannot show; it just makes bare ids and `mslurm pull` less convenient.
 """
 
 from __future__ import annotations

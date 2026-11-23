@@ -49,6 +49,15 @@ class Cluster:
     # sbatch long-option name -> value, applied when the flag isn't given on the command line.
     defaults: dict[str, str] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=dict)
+    # QOS names `mslurm run/sweep/join -q` may use here; others are left out for this cluster.
+    qos_choices: tuple[str, ...] | None = None
+    # Most array tasks of one `mslurm sweep` running at once (`%N`), e.g. 1 on a one-GPU machine.
+    array_limit: int | None = None
+
+    @property
+    def local(self) -> bool:
+        """`host: local` means this machine: commands run directly, without ssh."""
+        return self.host == "local"
 
     @property
     def target(self) -> str:
@@ -86,7 +95,10 @@ class Config:
         return [self.get(n) for n in names]
 
 
-_CLUSTER_KEYS = {"host", "user", "scratch", "account", "qos", "partition", "gpus", "setup", "defaults", "env"}
+_CLUSTER_KEYS = {
+    "host", "user", "scratch", "account", "qos", "partition", "gpus", "setup", "defaults", "env", "qos_choices",
+    "array_limit",
+}
 
 
 def parse(raw: dict) -> Config:
@@ -111,7 +123,7 @@ def _parse_cluster(name: str, spec: dict) -> Cluster:
     if unknown:
         raise ConfigError(f"cluster '{name}': unknown keys {', '.join(sorted(unknown))}")
     if not spec.get("host"):
-        raise ConfigError(f"cluster '{name}' needs `host:` (an ssh host name or alias)")
+        raise ConfigError(f"cluster '{name}' needs `host:` (an ssh host name or alias, or `local`)")
 
     gpus = {}
     for alias, g in (spec.get("gpus") or {}).items():
@@ -144,6 +156,8 @@ def _parse_cluster(name: str, spec: dict) -> Cluster:
         setup=str(spec.get("setup") or "").strip(),
         defaults=defaults,
         env=env,
+        qos_choices=None if spec.get("qos_choices") is None else tuple(str(q) for q in spec["qos_choices"]),
+        array_limit=int(spec["array_limit"]) if spec.get("array_limit") else None,
     )
 
 

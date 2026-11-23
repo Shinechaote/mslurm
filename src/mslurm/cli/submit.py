@@ -29,6 +29,13 @@ def add_parser(sub):
     )
     p.add_argument("script", nargs="?", help="an existing sbatch script to submit as-is (its #SBATCH lines win)")
     p.add_argument("-M", "--cluster", help="cluster profile from clusters.yaml (default: `default:` there)")
+    add_resource_args(p)
+    p.add_argument("-f", "--follow", action="store_true", help="tail the job output after submitting")
+    p.add_argument("--dry-run", action="store_true", help="print the generated script and stop")
+    p.set_defaults(run=run)
+
+
+def add_resource_args(p):
     p.add_argument("-J", "--name", "--job-name", dest="name", help="job name (default: guessed from the command)")
     p.add_argument("-t", "--time", help="wall time: 30m, 2h, 1d or Slurm's HH:MM:SS / D-HH:MM:SS")
     p.add_argument("-G", "--gpus", help="GPUs: N, TYPE or TYPE:N (TYPE may be an alias from clusters.yaml)")
@@ -42,9 +49,6 @@ def add_parser(sub):
     p.add_argument("-q", "--qos")
     p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="environment variable for the job")
     p.add_argument("--sbatch", action="append", default=[], metavar="FLAG", help="extra sbatch flag, e.g. --sbatch=--exclusive")
-    p.add_argument("-f", "--follow", action="store_true", help="tail the job output after submitting")
-    p.add_argument("--dry-run", action="store_true", help="print the generated script and stop")
-    p.set_defaults(run=run)
 
 
 def run(args) -> int:
@@ -79,7 +83,7 @@ def run(args) -> int:
         name=name if not script_path or args.name else None,
         time=args.time, gpus=args.gpus, partition=args.partition, cpus=args.cpus, mem=args.mem,
         nodes=args.nodes, ntasks=args.ntasks, array=args.array, account=args.account, qos=args.qos,
-        extra=args.sbatch, env=env,
+        extra=args.sbatch, env=env, prelude=getattr(args, "prelude", ""),
     )
     comment = f"mslurm:{snap.short}"
     code = ship.code_dir(cluster, snap.tree)
@@ -134,7 +138,7 @@ def run(args) -> int:
     summary = "  ".join(f"{k}={v}" for k, v in sbatch_options(cluster, res, script_mode=bool(script_path))
                         if k in ("partition", "gres", "time", "array") and v)
     print(f"Submitted {ref}  {name}  {summary}".rstrip())
-    print(f"  logs: mslurm logs {ref}    dir: {workdir}")
+    print(f"  logs: mf {ref}    dir: {workdir}")
     if args.follow:
         return logs.tail(remote, ref, workdir, follow=True)
     return 0

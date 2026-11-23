@@ -27,6 +27,7 @@ class Resources:
     qos: str | None = None
     extra: list[str] = field(default_factory=list)  # raw sbatch flags, e.g. --exclusive
     env: dict[str, str] = field(default_factory=dict)
+    prelude: str = ""  # bash put between the setup and the command
 
 
 def resolve_gpus(cluster: Cluster, spec: str | None) -> tuple[str | None, str | None]:
@@ -144,6 +145,8 @@ def render_script(cluster: Cluster, res: Resources, command: list[str], *, code:
     lines += [f"export {k}={shlex.quote(v)}" for k, v in env.items()]
     if cluster.setup:
         lines += ["", "# setup (from clusters.yaml)", cluster.setup]
+    if res.prelude:
+        lines += ["", res.prelude.rstrip("\n")]
     lines += ["", shlex.join(command)]
     return "\n".join(lines) + "\n"
 

@@ -2,7 +2,7 @@
 
 Every cluster gets one ControlMaster socket under ~/.cache/mslurm/ssh. The first
 command opens the connection and later ones ride on it, so a command like
-`mslurm queue` costs one round trip per cluster, not one handshake per call.
+`mq` costs one round trip per cluster, not one handshake per call.
 """
 
 from __future__ import annotations
@@ -23,8 +23,9 @@ class RemoteError(MslurmError):
     def __init__(self, cluster: Cluster, returncode: int, detail: str):
         self.cluster = cluster
         self.returncode = returncode
-        msg = f"{cluster.name}: ssh {cluster.target} exited {returncode}: {detail or 'no output'}"
-        if returncode == 255:
+        how = "local bash" if cluster.local else f"ssh {cluster.target}"
+        msg = f"{cluster.name}: {how} exited {returncode}: {detail or 'no output'}"
+        if returncode == 255 and not cluster.local:
             msg += (
                 f"\n  (could not connect. If {cluster.host} needs a password or 2FA, run "
                 f"`mslurm ssh {cluster.name}` once; later commands reuse that connection.)"
@@ -64,6 +65,8 @@ class Remote:
         ]
 
     def _command(self, script: str, tty: bool = False) -> list[str]:
+        if self.cluster.local:
+            return ["bash", "-c", script]
         # Wrapping in `bash -c` keeps our scripts working when the login shell is zsh or fish.
         # csh/tcsh login shells are not supported: they reject the newlines inside the quotes.
         args = ["ssh", *self.ssh_options()]
@@ -107,8 +110,14 @@ class Remote:
 
     def exec_shell(self, command: list[str] | None = None) -> None:
         """Replace this process with an interactive ssh session (or a remote command)."""
-        args = ["ssh", *self.ssh_options(batch=False), self.cluster.target, *(command or [])]
         sys.stdout.flush()
+        if self.cluster.local:
+            os.chdir(os.path.expanduser("~"))
+            shell = os.environ.get("SHELL") or "bash"
+            # Like ssh: the command words are joined and run by a shell.
+            args = [shell, "-c", " ".join(command)] if command else [shell, "-l"]
+            os.execvp(args[0], args)
+        args = ["ssh", *self.ssh_options(batch=False), self.cluster.target, *(command or [])]
         os.execvp("ssh", args)
 
     def rsync_from(self, remote_dir: str, local_dir: str, excludes: list[str] = (), extra: list[str] = ()) -> None:
@@ -118,10 +127,17 @@ class Remote:
             "rsync", "-az", "--human-readable", "--info=name1,stats1",
             *(f"--exclude={pattern}" for pattern in excludes),
             *extra,
-            "-e", shlex.join(["ssh", *self.ssh_options()]),
-            f"{self.cluster.target}:{remote_dir.rstrip('/')}/",
+            *([] if self.cluster.local else ["-e", shlex.join(["ssh", *self.ssh_options()])]),
+            f"{self._rsync_source(remote_dir)}/",
             f"{local_dir.rstrip('/')}/",
         ]
         proc = subprocess.run(args)
         if proc.returncode != 0:
             raise RemoteError(self.cluster, proc.returncode, "rsync failed")
+
+    def _rsync_source(self, remote_dir: str) -> str:
+        remote_dir = remote_dir.rstrip("/")
+        if self.cluster.local:
+            # Remote paths keep `~` for the remote shell; no shell sees this one, so expand it here.
+            return os.path.expanduser(remote_dir)
+        return f"{self.cluster.target}:{remote_dir}"

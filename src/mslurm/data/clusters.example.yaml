@@ -10,6 +10,7 @@ default: alpha
 clusters:
   alpha:
     # An ssh host name or ~/.ssh/config alias; key auth must already work.
+    # `host: local` uses Slurm on this machine directly, without ssh.
     host: alpha
     # Only if the remote user differs from what ~/.ssh/config says.
     # user: jdoe

@@ -1,23 +1,29 @@
-"""mslurm cancel: scancel jobs given as cluster:jobid."""
+"""mslurm mc: scancel jobs given as cluster:jobid, or picked with fzf."""
 
 from __future__ import annotations
 
 import shlex
 
+from mslurm.cli import queue
 from mslurm.cli.common import group_by_cluster, load_config, resolve_refs
 from mslurm.ssh import Remote
 
 
 def add_parser(sub):
-    p = sub.add_parser("cancel", help="cancel jobs (cluster:jobid ...)")
-    p.add_argument("jobs", nargs="+", metavar="JOB")
-    p.add_argument("-M", "--cluster", help="cluster for bare job ids")
+    p = sub.add_parser("mc", help="cancel jobs (no JOB: pick running/pending ones with fzf, TAB for several)")
+    p.add_argument("jobs", nargs="*", metavar="JOB", help="cluster:jobid ...; omitted, pick with fzf")
+    p.add_argument("-M", "--cluster", action="append", help="cluster for bare job ids / only these clusters in the picker")
     p.set_defaults(run=run)
 
 
 def run(args) -> int:
     cfg = load_config()
-    refs = resolve_refs(cfg, args.jobs, args.cluster)
+    if args.jobs:
+        refs = resolve_refs(cfg, args.jobs, args.cluster[-1] if args.cluster else None)
+    else:
+        refs = [ref for ref, _ in queue.pick(cfg, args.cluster, active=True, multi=True)]
+        if not refs:
+            return 1
     status = 0
     for name, group in group_by_cluster(refs).items():
         ids = [r.job_id for r in group]

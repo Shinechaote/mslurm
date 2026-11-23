@@ -6,9 +6,9 @@ import argparse
 import sys
 
 from mslurm import MslurmError, __version__
-from mslurm.cli import cancel, clean, info, init, logs, pull, queue, shell, show, submit
+from mslurm.cli import cancel, clean, info, init, launch, logs, pull, queue, shell, show, submit, wandb_link
 
-COMMANDS = (submit, queue, logs, show, cancel, pull, info, clean, shell, init)
+COMMANDS = (submit, launch, queue, logs, wandb_link, show, cancel, pull, info, clean, shell, init)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +42,14 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except BrokenPipeError:
         return 0
+
+
+def _shortcut(command: str):
+    """`mq`, `mf`, `mc`, `mwb` on PATH: the same as `mslurm mq ...` etc."""
+    return lambda: main([command, *sys.argv[1:]])
+
+
+mq, mf, mc, mwb = _shortcut("mq"), _shortcut("mf"), _shortcut("mc"), _shortcut("mwb")
 
 
 if __name__ == "__main__":

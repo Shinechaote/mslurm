@@ -18,6 +18,11 @@ ACTIVE_STATES = {"RUNNING", "PENDING", "CONFIGURING", "COMPLETING", "SUSPENDED",
 _STATE_ORDER = {"RUNNING": 0, "COMPLETING": 0, "CONFIGURING": 0, "PENDING": 1, "SUSPENDED": 1, "REQUEUED": 1}
 
 
+def state_rank(state: str) -> int:
+    """0 running, 1 pending, 2 finished: the order every job list uses."""
+    return _STATE_ORDER.get(state, 2)
+
+
 @dataclass
 class Job:
     id: str
@@ -112,7 +117,7 @@ def merge_jobs(live: list[Job], history: list[Job]) -> list[Job]:
         by_id[job.id] = job
 
     def key(job: Job):
-        return (_STATE_ORDER.get(job.state, 2), -_numeric(job.id))
+        return (state_rank(job.state), -_numeric(job.id))
 
     return sorted(by_id.values(), key=key)
 

@@ -48,3 +48,9 @@ def test_pick_needs_name_with_several(monkeypatch):
 def test_rejects_bad_config(raw):
     with pytest.raises(ConfigError):
         parse(raw)
+
+
+def test_local_host():
+    cfg = parse({"clusters": {"here": {"host": "local"}, "a": {"host": "a"}}})
+    assert cfg.get("here").local
+    assert not cfg.get("a").local
