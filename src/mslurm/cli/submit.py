@@ -134,6 +134,7 @@ def run(args) -> int:
     index.record(index.JobRecord(
         cluster=cluster.name, job_id=job_id, name=name, command=shown_command, workdir=workdir,
         code=snap.tree, head=snap.head, dirty=snap.dirty, local_root=snap.root, subdir=snap.subdir,
+        sweep=_sweep_of(env),
     ))
     summary = "  ".join(f"{k}={v}" for k, v in sbatch_options(cluster, res, script_mode=bool(script_path))
                         if k in ("partition", "gres", "time", "array") and v)
@@ -142,6 +143,14 @@ def run(args) -> int:
     if args.follow:
         return logs.tail(remote, ref, workdir, follow=True)
     return 0
+
+
+def _sweep_of(env: dict[str, str]) -> str:
+    """entity/project/id of the sweep a job runs agents for or was joined to, else ''."""
+    if env.get("MSLURM_SWEEP"):
+        return env["MSLURM_SWEEP"]
+    parts = [env.get(k, "") for k in ("WANDB_ENTITY", "WANDB_PROJECT", "WANDB_SWEEP_ID")]
+    return "/".join(parts) if all(parts) else ""
 
 
 def _submit_remote(remote, code, job_dir, subdir, script_text, meta, sbatch_cmd) -> tuple[str, str]:

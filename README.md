@@ -51,6 +51,7 @@ mwb                            # pick a job with fzf and print its wandb run lin
 mslurm show alpha:154980
 mslurm pull alpha:154980          # outputs -> ./runs/alpha/154980/, never into the source tree
 mslurm pull alpha:154980 .        # outputs only, merged into the cwd (no logs or batch script)
+mslurm watch alpha:154980 beta:77 --sweep ent/proj/id   # exits when a job changes state; --until done, --progress
 mc                                # pick running/pending jobs with fzf (TAB for several) and cancel them (or: mc alpha:154980)
 mslurm clean                    # old job dirs and unused code snapshots (asks first)
 mslurm ssh alpha                  # a shell, useful once for hosts that need 2FA
@@ -101,6 +102,12 @@ preempted runs, and `--requeue --open-mode=append`. `-q` is dropped on clusters 
    the generated `mslurm.sh` and a `mslurm.json` with the metadata.
 4. `sbatch` runs in the directory matching where you ran `mslurm submit`, so
    relative paths behave as they do locally. Output goes to `slurm-<jobid>.out`.
+
+5. The command runs in a subshell; afterwards the script prints
+   `[status] Run: finished|failed exit=N` (or `interrupted signal=TERM` when Slurm
+   stops it, `resumed restart=N` first after a requeue) and writes the exit code
+   (or `TERM`) to `mslurm.exit.<task>`. `mslurm watch` reads that file on clusters
+   without Slurm accounting.
 
 Options fill the `#SBATCH` header on top of the cluster's `defaults:`.
 `mslurm submit --dry-run` prints the script without submitting.

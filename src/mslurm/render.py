@@ -110,8 +110,9 @@ def sbatch_options(
         "array": res.array,
     }
     if not script_mode:
+        no_gpu = res.gpus in ("0", "none")
         for key, value in cluster.defaults.items():
-            if key not in opts and given.get(key) is None:
+            if key not in opts and given.get(key) is None and not (key == "gres" and no_gpu):
                 opts[key] = slurm_time(value) if key == "time" else value
     for key, value in given.items():
         if value is not None:
@@ -143,12 +144,42 @@ def render_script(cluster: Cluster, res: Resources, command: list[str], *, code:
     ]
     env = {**cluster.env, **res.env}
     lines += [f"export {k}={shlex.quote(v)}" for k, v in env.items()]
+    lines += ["", STATUS_START, "(", "set -e"]
     if cluster.setup:
         lines += ["", "# setup (from clusters.yaml)", cluster.setup]
     if res.prelude:
         lines += ["", res.prelude.rstrip("\n")]
-    lines += ["", shlex.join(command)]
+    lines += ["", shlex.join(command), ")", STATUS_END.rstrip("\n")]
     return "\n".join(lines) + "\n"
+
+
+# The job runs in a subshell, so a job file that `exec`s still returns here. The final `[status] Run:` line and
+# mslurm.exit.<task> (exit code, or TERM when Slurm stopped it) let watchers tell how a job ended without sacct.
+# A requeued task deletes its old exit file and announces the restart.
+STATUS_START = """\
+MSLURM_TASK=${SLURM_ARRAY_JOB_ID:+${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}}
+export MSLURM_TASK=${MSLURM_TASK:-$SLURM_JOB_ID}
+mslurm_exit="$MSLURM_JOB_DIR/mslurm.exit.$MSLURM_TASK"
+rm -f "$mslurm_exit"
+if [ "${SLURM_RESTART_COUNT:-0}" -gt 0 ]; then echo "[status] Run: resumed restart=$SLURM_RESTART_COUNT"; fi
+mslurm_signal=""
+trap 'mslurm_signal=TERM' TERM
+set +e"""
+
+STATUS_END = """\
+mslurm_rc=$?
+if [ -n "$mslurm_signal" ]; then
+    echo "[status] Run: interrupted signal=TERM exit=$mslurm_rc"
+    echo TERM > "$mslurm_exit"
+elif [ "$mslurm_rc" -eq 0 ]; then
+    echo "[status] Run: finished exit=0"
+    echo 0 > "$mslurm_exit"
+else
+    echo "[status] Run: failed exit=$mslurm_rc"
+    echo "$mslurm_rc" > "$mslurm_exit"
+fi
+exit "$mslurm_rc"
+"""
 
 
 _INTERPRETERS = {"python", "python3", "uv", "run", "bash", "sh", "srun", "env", "poetry", "pdm", "torchrun", "accelerate", "launch"}

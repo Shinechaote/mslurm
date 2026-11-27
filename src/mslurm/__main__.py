@@ -6,9 +6,9 @@ import argparse
 import sys
 
 from mslurm import MslurmError, __version__
-from mslurm.cli import cancel, clean, info, init, launch, logs, pull, queue, shell, show, submit, wandb_link
+from mslurm.cli import cancel, clean, info, init, launch, logs, pull, queue, shell, show, submit, wandb_link, watch
 
-COMMANDS = (submit, launch, queue, logs, wandb_link, show, cancel, pull, info, clean, shell, init)
+COMMANDS = (submit, launch, queue, logs, watch, wandb_link, show, cancel, pull, info, clean, shell, init)
 
 
 def build_parser() -> argparse.ArgumentParser:

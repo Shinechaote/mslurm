@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     local_root TEXT NOT NULL,
     subdir     TEXT NOT NULL DEFAULT '',
     submitted  TEXT NOT NULL,
+    sweep      TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (cluster, job_id)
 );
 """
@@ -49,6 +50,7 @@ class JobRecord:
     local_root: str
     subdir: str = ""
     submitted: str = ""
+    sweep: str = ""  # entity/project/id for sweep agents and runs joined to a sweep
 
 
 @contextmanager
@@ -59,6 +61,8 @@ def connect(path: str = DB_PATH):
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    if "sweep" not in {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}:
+        conn.execute("ALTER TABLE jobs ADD COLUMN sweep TEXT NOT NULL DEFAULT ''")
     try:
         yield conn
         conn.commit()
@@ -117,6 +121,15 @@ def clusters_for(job_id: str, path: str = DB_PATH) -> list[str]:
     with connect(path) as conn:
         rows = conn.execute("SELECT DISTINCT cluster FROM jobs WHERE job_id IN (?, ?)", (job_id, base)).fetchall()
     return [r["cluster"] for r in rows]
+
+
+def for_sweep(sweep: str, path: str = DB_PATH) -> list[JobRecord]:
+    """Jobs submitted for a sweep: `entity/project/id`, or just the id."""
+    with connect(path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE sweep = ? OR sweep LIKE ? ORDER BY submitted", (sweep, f"%/{sweep}")
+        ).fetchall()
+    return [_to_record(r) for r in rows]
 
 
 def recent(limit: int = 20, path: str = DB_PATH) -> list[JobRecord]:

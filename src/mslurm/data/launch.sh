@@ -8,8 +8,6 @@ if [ -n "${VIRTUAL_ENV:-}" ]; then
 fi
 unset VIRTUAL_ENV PYTHONHOME PYTHONPATH UV_RUN_RECURSION_DEPTH UV_PROJECT_ENVIRONMENT UV_NO_SYNC
 export PATH="$HOME/.local/bin:$PATH"
-MSLURM_TASK=${SLURM_ARRAY_JOB_ID:+${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}}
-export MSLURM_TASK=${MSLURM_TASK:-$SLURM_JOB_ID}
 
 # mslurm_venv [UV SYNC ARGS...]: use the venv shared by all jobs of this project with the same uv.lock and args.
 # The first job builds it; later jobs never sync it again, so running jobs are never touched.

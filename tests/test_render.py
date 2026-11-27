@@ -101,8 +101,11 @@ def test_render_script():
     assert "export WANDB_MODE=online" in lines
     assert "export LR=1e-3" in lines
     assert "uv sync" in lines
-    assert lines[-1] == "python train.py --tag 'a b'"
-    assert lines.index("uv sync") < lines.index(lines[-1])
+    command = lines.index("python train.py --tag 'a b'")
+    assert lines.index("(") < lines.index("uv sync") < command < lines.index(")")
+    assert lines[-1] == 'exit "$mslurm_rc"'
+    assert 'mslurm_exit="$MSLURM_JOB_DIR/mslurm.exit.$MSLURM_TASK"' in lines
+    assert any(line.strip().startswith('echo "[status] Run: finished') for line in lines)
 
 
 def test_guess_name():
