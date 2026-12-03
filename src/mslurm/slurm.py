@@ -109,10 +109,16 @@ def parse_sacct(text: str) -> list[Job]:
 
 
 def merge_jobs(live: list[Job], history: list[Job]) -> list[Job]:
-    """squeue rows win over sacct rows for the same id; result is sorted running, pending, then newest first."""
+    """squeue rows win over sacct rows for the same id; result is sorted running, pending, then newest first.
+
+    squeue is the authority on what is still live: an sacct row that claims to be running or pending
+    but that squeue does not list is a stale accounting record (slurmdbd can keep a PENDING ghost of a
+    cancelled array task), so it is dropped.
+    """
     by_id: dict[str, Job] = {}
     for job in history:
-        by_id[job.id] = job
+        if not job.active:
+            by_id[job.id] = job
     for job in live:
         by_id[job.id] = job
 

@@ -122,6 +122,7 @@ def run(args) -> int:
         "command": shown_command,
         "code": snap.tree,
         "head": snap.head,
+        "branch": snap.branch,
         "dirty": snap.dirty,
         "subdir": snap.subdir,
         "local_root": snap.root,

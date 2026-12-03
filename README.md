@@ -45,7 +45,9 @@ clusters:
 mslurm submit -G 3090 -t 2h -- python train.py --lr 1e-3     # from inside a git repo
 mslurm submit -M alpha -a 0-9 -- python sweep.py               # array job on a named cluster
 mslurm submit job.sh -- arg1                                  # your own sbatch script
-mq                              # running, then pending, then recently finished jobs on all clusters
+mq                              # running, then pending jobs on all clusters
+mq --complete                   # also recently finished (completed, failed, cancelled) jobs; --since 3d, --all = 30d
+mq -t R,PD -p gpu                # squeue-style filters: -t states, -p partitions, -n names, -j job ids
 mf                                # pick a job with fzf and follow its output (or: mf alpha:154980)
 mwb                            # pick a job with fzf and print its wandb run link (or: mwb alpha:154980)
 mslurm show alpha:154980

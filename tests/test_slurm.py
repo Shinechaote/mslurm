@@ -70,6 +70,14 @@ def test_parse_sacct_and_merge():
     assert running.elapsed == "0:11:00"  # squeue row wins
 
 
+def test_merge_drops_stale_active_sacct_rows():
+    # slurmdbd can keep a PENDING ghost of a cancelled array task that squeue no longer lists.
+    ghost = parse_sacct("205112_24|vanilla-csil-vla|PENDING|main|00:00:00|1-00:00:00|1|None assigned||/w||2026-11-16T10:49:17|Unknown\n")
+    assert len(ghost) == 1
+    merged = merge_jobs(parse_squeue(SQUEUE), parse_sacct(SACCT) + ghost)
+    assert "205112_24" not in [j.id for j in merged]
+
+
 def test_parse_sinfo():
     parts = {p.name: p for p in parse_sinfo(SINFO)}
     assert parts["main"].default and not parts["interactive"].default

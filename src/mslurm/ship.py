@@ -30,6 +30,7 @@ class Snapshot:
     tree: str  # tree hash of the working tree
     head: str | None  # HEAD commit, None in a repo without commits
     dirty: bool  # tree differs from HEAD's tree
+    branch: str | None = None  # checked-out branch, None when detached
 
     @property
     def short(self) -> str:
@@ -65,7 +66,8 @@ def snapshot(cwd: str | None = None) -> Snapshot:
     head_proc = _git(["rev-parse", "--verify", "-q", "HEAD"], root, check=False)
     head = head_proc.stdout.strip() or None
     head_tree = _git(["rev-parse", "HEAD^{tree}"], root, check=False).stdout.strip() if head else None
-    return Snapshot(root=root, subdir=subdir, tree=tree, head=head, dirty=tree != head_tree)
+    branch = _git(["symbolic-ref", "--short", "-q", "HEAD"], root, check=False).stdout.strip() or None
+    return Snapshot(root=root, subdir=subdir, tree=tree, head=head, dirty=tree != head_tree, branch=branch)
 
 
 def archive(snap: Snapshot) -> bytes:

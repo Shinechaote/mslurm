@@ -49,3 +49,18 @@ def test_wandb_url_pattern_skips_colour_codes():
 
     line = "wandb: 🚀 View run fancy-42 at: \x1b[34m\x1b[4mhttps://wandb.ai/ent/proj/runs/abc123\x1b[0m"
     assert re.findall(URL_RE, line) == ["https://wandb.ai/ent/proj/runs/abc123"]
+
+
+def test_mq_filters_like_squeue():
+    from mslurm.cli.queue import matches
+    from mslurm.slurm import Job
+
+    args = build_parser().parse_args(["mq", "-t", "r,FAILED", "-p", "gpu"])
+    assert matches(Job("1", "x", "RUNNING", "gpu"), args)
+    assert matches(Job("2", "x", "FAILED", "gpu"), args)
+    assert not matches(Job("3", "x", "PENDING", "gpu"), args)
+    assert not matches(Job("4", "x", "RUNNING", "cpu"), args)
+    args = build_parser().parse_args(["mq", "-j", "7", "-n", "train"])
+    assert matches(Job("7_3", "train", "RUNNING", "p"), args)
+    assert not matches(Job("17", "train", "RUNNING", "p"), args)
+    assert matches(Job("1", "x", "RUNNING", "p"), build_parser().parse_args(["mq", "-t", "all"]))

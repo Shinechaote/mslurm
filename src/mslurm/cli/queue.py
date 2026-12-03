@@ -20,15 +20,25 @@ from mslurm.table import format_table
 
 SEPARATOR = "__MSLURM_SACCT__"
 CACHE_PATH = os.path.join(CACHE_DIR, "queue.json")  # last `mq` result per cluster, so pickers open at once
-HEADERS = ["ID", "NAME", "STATE", "PARTITION", "GPUS", "ELAPSED", "LIMIT", "NODE/REASON"]
+HEADERS = ["ID", "NAME", "STATE", "PARTITION", "GPUS", "ELAPSED", "NODE/REASON"]
+# squeue's short state codes, so `mq -t R,PD` works as `squeue -t R,PD` does.
+STATE_CODES = {
+    "PD": "PENDING", "R": "RUNNING", "CG": "COMPLETING", "CD": "COMPLETED", "CA": "CANCELLED", "F": "FAILED",
+    "TO": "TIMEOUT", "NF": "NODE_FAIL", "PR": "PREEMPTED", "S": "SUSPENDED", "OOM": "OUT_OF_MEMORY",
+    "CF": "CONFIGURING", "BF": "BOOT_FAIL", "DL": "DEADLINE", "RQ": "REQUEUED", "RS": "RESIZING", "SO": "STAGE_OUT",
+}
 
 
 def add_parser(sub):
-    p = sub.add_parser("mq", help="list your jobs on all clusters: running, pending, then finished")
+    p = sub.add_parser("mq", help="list your running and pending jobs on all clusters (--complete: finished too)")
     p.add_argument("-M", "--cluster", action="append", help="only this cluster (repeatable)")
-    p.add_argument("--since", default="1d", help="how far back to show finished jobs (default 1d)")
-    p.add_argument("--all", action="store_true", help="finished jobs from the last 30 days")
-    p.add_argument("--active", action="store_true", help="only running and pending jobs")
+    p.add_argument("-c", "--complete", action="store_true", help="also completed, failed and cancelled jobs")
+    p.add_argument("--since", help="with --complete: how far back to show finished jobs (default 1d; implies --complete)")
+    p.add_argument("--all", action="store_true", help="finished jobs from the last 30 days (implies --complete)")
+    p.add_argument("-t", "--states", help="only these states, comma separated (e.g. R,PD or failed,timeout)")
+    p.add_argument("-p", "--partition", help="only these partitions, comma separated")
+    p.add_argument("-n", "--name", help="only these job names, comma separated")
+    p.add_argument("-j", "--jobs", help="only these job ids, comma separated (an array id covers its tasks)")
     p.set_defaults(run=run)
     # What the fzf pickers reload from in the background; no help, so it stays out of `mslurm -h`.
     p = sub.add_parser("_mq-table")
@@ -87,10 +97,26 @@ def _write_cache(results: dict[str, list[Job]]) -> None:
 
 def table(jobs: list[tuple[str, Job]]) -> str:
     rows = [
-        [f"{name}:{j.id}", j.name, j.state, j.partition, j.gpus, j.elapsed, j.limit, j.where]
+        [f"{name}:{j.id}", j.name, j.state, j.partition, j.gpus, j.elapsed, j.where]
         for name, j in jobs
     ]
     return format_table(HEADERS, rows)
+
+
+def _split(value: str | None) -> set[str]:
+    return {v.strip() for v in (value or "").split(",") if v.strip()}
+
+
+def matches(job: Job, args) -> bool:
+    """The squeue-style filters (-t, -p, -n, -j) of `mq`; an empty filter lets everything through."""
+    states = {STATE_CODES.get(s.upper(), s.upper()) for s in _split(args.states)} - {"ALL"}
+    parts, names, ids = _split(args.partition), _split(args.name), _split(args.jobs)
+    return (
+        (not states or job.state in states)
+        and (not parts or job.partition in parts)
+        and (not names or job.name in names)
+        and (not ids or job.id in ids or job.id.split("_")[0] in ids)
+    )
 
 
 def pick(cfg: Config, names: list[str] | None, *, active: bool, multi: bool = False) -> list[tuple[JobRef, Job]]:
@@ -120,10 +146,12 @@ def pick(cfg: Config, names: list[str] | None, *, active: bool, multi: bool = Fa
 
 def run(args) -> int:
     cfg = load_config()
-    since = "30d" if args.all else args.since
-    jobs = collect(cfg, args.cluster, since, args.active)
+    since = "30d" if args.all else args.since or "1d"
+    # A state filter (-t failed) must see finished jobs too; it narrows the list itself.
+    active = not (args.complete or args.all or args.since or args.states)
+    jobs = [(name, j) for name, j in collect(cfg, args.cluster, since, active) if matches(j, args)]
     if not jobs:
-        print("no jobs" if not args.active else "no running or pending jobs")
+        print("no jobs" if not active else "no running or pending jobs")
         return 0
     print(table(jobs))
     return 0
