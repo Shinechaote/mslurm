@@ -20,7 +20,7 @@ from mslurm.table import format_table
 
 SEPARATOR = "__MSLURM_SACCT__"
 CACHE_PATH = os.path.join(CACHE_DIR, "queue.json")  # last `mq` result per cluster, so pickers open at once
-HEADERS = ["ID", "NAME", "STATE", "PARTITION", "GPUS", "ELAPSED", "NODE/REASON"]
+HEADERS = ["ID", "NAME", "STATE", "PARTITION", "QOS", "GPUS", "ELAPSED", "NODE/REASON"]
 # squeue's short state codes, so `mq -t R,PD` works as `squeue -t R,PD` does.
 STATE_CODES = {
     "PD": "PENDING", "R": "RUNNING", "CG": "COMPLETING", "CD": "COMPLETED", "CA": "CANCELLED", "F": "FAILED",
@@ -97,7 +97,7 @@ def _write_cache(results: dict[str, list[Job]]) -> None:
 
 def table(jobs: list[tuple[str, Job]]) -> str:
     rows = [
-        [f"{name}:{j.id}", j.name, j.state, j.partition, j.gpus, j.elapsed, j.where]
+        [f"{name}:{j.id}", j.name, j.state, j.partition, j.qos, j.gpus, j.elapsed, j.where]
         for name, j in jobs
     ]
     return format_table(HEADERS, rows)

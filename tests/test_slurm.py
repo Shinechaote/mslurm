@@ -14,15 +14,15 @@ from mslurm.slurm import (
 )
 
 SQUEUE = """\
-154980|train|RUNNING|main|0:11:00|4:00:00|1|node07|None|/home/u/mslurm/jobs/x|gres/gpu:rtx3090:1|2026-09-17T10:00:00
-154981|sweep|PENDING|main|0:00|4:00:00|1||(Priority)|/home/u/mslurm/jobs/y|gres/gpu:2|2026-09-17T10:01:00
-154982_[0-3]|arr|PENDING|main|0:00|1:00:00|1||Resources|/home/u/mslurm/jobs/z|N/A|2026-09-17T10:02:00
+154980|train|RUNNING|main|0:11:00|4:00:00|1|node07|None|/home/u/mslurm/jobs/x|gres/gpu:rtx3090:1|2026-09-17T10:00:00|normal
+154981|sweep|PENDING|main|0:00|4:00:00|1||(Priority)|/home/u/mslurm/jobs/y|gres/gpu:2|2026-09-17T10:01:00|normal
+154982_[0-3]|arr|PENDING|main|0:00|1:00:00|1||Resources|/home/u/mslurm/jobs/z|N/A|2026-09-17T10:02:00|normal
 """
 
 SACCT = """\
-154914|eval-sweep|COMPLETED|main|00:11:00|03:00:00|1|node03||/home/u/.mslurm_scratch/5bc4|billing=8,cpu=8,gres/gpu:rtx3090=1,gres/gpu=1,mem=32G,node=1|2026-09-15T10:23:00|2026-09-15T10:34:46
-154974|eval-sweep|CANCELLED by 1000|main|00:00:00|03:00:00|1|None assigned|None|/home/u/x|billing=1,cpu=1,node=1|2026-09-15T13:38:00|2026-09-15T13:38:37
-154980|train|RUNNING|main|00:10:00|04:00:00|1|node07|None|/home/u/mslurm/jobs/x|cpu=4,gres/gpu:rtx3090=1,node=1|2026-09-17T10:00:00|Unknown
+154914|eval-sweep|COMPLETED|main|00:11:00|03:00:00|1|node03||/home/u/.mslurm_scratch/5bc4|billing=8,cpu=8,gres/gpu:rtx3090=1,gres/gpu=1,mem=32G,node=1|2026-09-15T10:23:00|2026-09-15T10:34:46|normal
+154974|eval-sweep|CANCELLED by 1000|main|00:00:00|03:00:00|1|None assigned|None|/home/u/x|billing=1,cpu=1,node=1|2026-09-15T13:38:00|2026-09-15T13:38:37|normal
+154980|train|RUNNING|main|00:10:00|04:00:00|1|node07|None|/home/u/mslurm/jobs/x|cpu=4,gres/gpu:rtx3090=1,node=1|2026-09-17T10:00:00|Unknown|normal
 """
 
 SINFO = """\
@@ -57,12 +57,14 @@ def test_parse_squeue():
     assert jobs[0].where == "node07"
     assert jobs[1].where == "(Priority)"
     assert jobs[2].gpus == ""
+    assert jobs[0].qos == "normal"
 
 
 def test_parse_sacct_and_merge():
     history = parse_sacct(SACCT)
     assert history[1].state == "CANCELLED"
     assert history[0].gpus == "rtx3090:1"
+    assert history[0].qos == "normal"
     merged = merge_jobs(parse_squeue(SQUEUE), history)
     ids = [j.id for j in merged]
     assert ids == ["154980", "154982_[0-3]", "154981", "154974", "154914"]
@@ -72,7 +74,7 @@ def test_parse_sacct_and_merge():
 
 def test_merge_drops_stale_active_sacct_rows():
     # slurmdbd can keep a PENDING ghost of a cancelled array task that squeue no longer lists.
-    ghost = parse_sacct("205112_24|vanilla-csil-vla|PENDING|main|00:00:00|1-00:00:00|1|None assigned||/w||2026-11-16T10:49:17|Unknown\n")
+    ghost = parse_sacct("205112_24|vanilla-csil-vla|PENDING|main|00:00:00|1-00:00:00|1|None assigned||/w||2026-11-16T10:49:17|Unknown|normal\n")
     assert len(ghost) == 1
     merged = merge_jobs(parse_squeue(SQUEUE), parse_sacct(SACCT) + ghost)
     assert "205112_24" not in [j.id for j in merged]

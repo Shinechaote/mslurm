@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 
 from mslurm import MslurmError
 
-SQUEUE_FORMAT = "%i|%j|%T|%P|%M|%l|%D|%N|%R|%Z|%b|%V"
-SACCT_FIELDS = "JobID,JobName,State,Partition,Elapsed,Timelimit,NNodes,NodeList,Reason,WorkDir,AllocTRES,Submit,End"
+SQUEUE_FORMAT = "%i|%j|%T|%P|%M|%l|%D|%N|%R|%Z|%b|%V|%q"
+SACCT_FIELDS = "JobID,JobName,State,Partition,Elapsed,Timelimit,NNodes,NodeList,Reason,WorkDir,AllocTRES,Submit,End,QOS"
 SINFO_FORMAT = "%P|%a|%l|%t|%G"
 
 ACTIVE_STATES = {"RUNNING", "PENDING", "CONFIGURING", "COMPLETING", "SUSPENDED", "REQUEUED", "RESIZING", "STAGE_OUT"}
@@ -38,6 +38,7 @@ class Job:
     gpus: str = ""
     submit: str = ""
     end: str = ""
+    qos: str = ""
 
     @property
     def active(self) -> bool:
@@ -89,10 +90,10 @@ def parse_squeue(text: str) -> list[Job]:
     jobs = []
     for line in text.splitlines():
         cols = line.rstrip("\n").split("|")
-        if len(cols) != 12:
+        if len(cols) != 13:
             continue
-        jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, gres, submit = cols
-        jobs.append(Job(jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, parse_gpus(gres), submit))
+        jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, gres, submit, qos = cols
+        jobs.append(Job(jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, parse_gpus(gres), submit, qos=qos.replace("(null)", "")))
     return jobs
 
 
@@ -100,11 +101,11 @@ def parse_sacct(text: str) -> list[Job]:
     jobs = []
     for line in text.splitlines():
         cols = line.rstrip("\n").split("|")
-        if len(cols) != 13:
+        if len(cols) != 14:
             continue
-        jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, tres, submit, end = cols
+        jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, tres, submit, end, qos = cols
         state = state.split()[0] if state else ""  # "CANCELLED by 1000" -> CANCELLED
-        jobs.append(Job(jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, parse_gpus(tres), submit, end))
+        jobs.append(Job(jid, name, state, part, elapsed, limit, nodes, nodelist, reason, workdir, parse_gpus(tres), submit, end, qos))
     return jobs
 
 
