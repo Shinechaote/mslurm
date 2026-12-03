@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shlex
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, TypeVar
 
 from mslurm import MslurmError, config, index
@@ -85,16 +85,31 @@ def read_meta(remote: Remote, workdir: str) -> dict:
         return {}
 
 
-def each_cluster(clusters: list[Cluster], fn: Callable[[Cluster], T]) -> dict[str, T]:
-    """Run fn on every cluster in parallel; report failures on stderr and return the successes."""
+def each_cluster(
+    clusters: list[Cluster],
+    fn: Callable[[Cluster], T],
+    on_done: Callable[[str, T | None, list[str]], None] | None = None,
+) -> dict[str, T]:
+    """Run fn on every cluster in parallel; report failures on stderr and return the successes.
+
+    on_done(name, result or None, clusters still running) is called as each cluster answers or fails.
+    """
     results: dict[str, T] = {}
     with ThreadPoolExecutor(max_workers=max(1, len(clusters))) as pool:
         futures = {pool.submit(fn, c): c for c in clusters}
-        for future, cluster in futures.items():
+        running = [c.name for c in clusters]
+        for future in as_completed(futures):
+            name = futures[future].name
+            running.remove(name)
+            error = None
             try:
-                results[cluster.name] = future.result()
+                results[name] = future.result()
             except RemoteError as exc:
-                warn(str(exc).splitlines()[0])
+                error = str(exc).splitlines()[0]
+            if on_done:
+                on_done(name, results.get(name), list(running))
+            if error:
+                warn(error)
     return results
 
 

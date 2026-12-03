@@ -57,9 +57,9 @@ def fetch(cluster, since: str) -> list[Job]:
     return merge_jobs(parse_squeue(live), parse_sacct(history))
 
 
-def collect(cfg: Config, names: list[str] | None, since: str = "1d", active: bool = False) -> list[tuple[str, Job]]:
+def collect(cfg: Config, names: list[str] | None, since: str = "1d", active: bool = False, on_done=None) -> list[tuple[str, Job]]:
     """(cluster, job) over all clusters: running, then pending, then finished; newest first within each."""
-    results = each_cluster(cfg.select(names), lambda c: fetch(c, since))
+    results = each_cluster(cfg.select(names), lambda c: fetch(c, since), on_done)
     if since == "1d":
         _write_cache(results)
     return _select(results, cfg, names, active)
@@ -149,11 +149,23 @@ def run(args) -> int:
     since = "30d" if args.all else args.since or "1d"
     # A state filter (-t failed) must see finished jobs too; it narrows the list itself.
     active = not (args.complete or args.all or args.since or args.states)
-    jobs = [(name, j) for name, j in collect(cfg, args.cluster, since, active) if matches(j, args)]
+    live = sys.stdout.isatty() and len(cfg.select(args.cluster)) > 1
+
+    def show(name, found, running):
+        """Terminal only: one table per cluster, as soon as it answers. Pipes get the single sorted table."""
+        rows = [cj for cj in _select({name: found or []}, cfg, [name], active) if matches(cj[1], args)]
+        sys.stdout.write("\r\033[K")
+        if rows:
+            print(table(rows) + "\n")
+        if running:
+            sys.stdout.write(f"waiting for {', '.join(running)} ...")
+        sys.stdout.flush()
+
+    jobs = [(n, j) for n, j in collect(cfg, args.cluster, since, active, show if live else None) if matches(j, args)]
     if not jobs:
         print("no jobs" if not active else "no running or pending jobs")
-        return 0
-    print(table(jobs))
+    elif not live:
+        print(table(jobs))
     return 0
 
 
