@@ -60,11 +60,11 @@ def main(argv: list[str] | None = None, command: str | None = None) -> int:
 
 
 def _shortcut(command: str):
-    """`mq`, `mf`, `mc`, `mwb` on PATH: the same as `mslurm mq ...` etc."""
+    """`mq`, `mf`, `ml`, `mc`, `mwb` on PATH: the same as `mslurm mq ...` etc."""
     return lambda: main([command, *sys.argv[1:]], command)
 
 
-mq, mf, mc, mwb = _shortcut("mq"), _shortcut("mf"), _shortcut("mc"), _shortcut("mwb")
+mq, mf, ml, mc, mwb = _shortcut("mq"), _shortcut("mf"), _shortcut("ml"), _shortcut("mc"), _shortcut("mwb")
 
 
 if __name__ == "__main__":

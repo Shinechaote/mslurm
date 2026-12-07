@@ -1,4 +1,4 @@
-"""mslurm mf: follow a job's output file over ssh, picking the job with fzf when none is given."""
+"""mslurm mf / ml: follow (mf) or print whole (ml) a job's output file over ssh, picking the job with fzf when none is given."""
 
 from __future__ import annotations
 
@@ -19,8 +19,15 @@ def add_parser(sub):
     p.add_argument("--err", action="store_true", help="the stderr file instead of stdout")
     p.set_defaults(run=run)
 
+    p = sub.add_parser("ml", help="print a job's whole output (no JOB: pick one with fzf)")
+    p.add_argument("job", nargs="?", metavar="JOB", help="cluster:jobid; omitted, pick from mq with fzf")
+    p.add_argument("-M", "--cluster", action="append", help="cluster for a bare job id / only these clusters in the picker")
+    p.add_argument("--err", action="store_true", help="the stderr file instead of stdout")
+    p.set_defaults(run=run, no_follow=True, lines=None)
 
-def tail(remote: Remote, ref: JobRef, workdir: str, *, follow: bool = False, lines: int = 100, stderr: bool = False) -> int:
+
+def tail(remote: Remote, ref: JobRef, workdir: str, *, follow: bool = False, lines: int | None = 100, stderr: bool = False) -> int:
+    """Print the last `lines` lines (all of them when None), then keep following if `follow`."""
     key = "StdErr" if stderr else "StdOut"
     fallback = f"{sh_path(workdir)}/{output_name(ref.job_id, stderr)}"
     jid = shlex.quote(ref.job_id)
@@ -35,7 +42,7 @@ if [ ! -e "$f" ]; then
     echo "no output file yet: $f" >&2; exit 3
   fi
 fi
-exec tail -n {int(lines)} {'-F' if follow else ''} -- "$f"
+exec {'cat' if lines is None else f"tail -n {int(lines)}"} {'-F' if follow else ''} -- "$f"
 """
     return remote.stream(script)
 

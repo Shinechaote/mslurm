@@ -19,7 +19,7 @@ not supported. Works on Linux and macOS.
 Tab completion (subcommands, flags, clusters, jobs, sweeps, dispatch queues and their runs), in `~/.zshrc`:
 
 ```sh
-eval "$(~/.local/share/uv/tools/mslurm/bin/register-python-argcomplete --shell zsh mslurm mq mf mc mwb)"
+eval "$(~/.local/share/uv/tools/mslurm/bin/register-python-argcomplete --shell zsh mslurm mq mf ml mc mwb)"
 ```
 
 ## Configure
@@ -55,6 +55,7 @@ mq                              # running, then pending jobs on all clusters
 mq --complete                   # also recently finished (completed, failed, cancelled) jobs; --since 3d, --all = 30d
 mq -t R,PD -p gpu                # squeue-style filters: -t states, -p partitions, -n names, -j job ids
 mf                                # pick a job with fzf and follow its output (or: mf alpha:154980)
+ml                                # same, but print the whole output file and exit (or: ml alpha:154980)
 mwb                            # pick a job with fzf and print its wandb run link (or: mwb alpha:154980)
 mslurm show alpha:154980
 mslurm pull alpha:154980          # outputs -> ./runs/alpha/154980/, never into the source tree

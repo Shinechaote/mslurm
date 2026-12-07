@@ -1,7 +1,7 @@
 from mslurm.__main__ import build_parser
 from mslurm.cli.clean import _script
 
-COMMANDS = ("submit", "run", "sweep", "join", "mq", "mf", "mwb", "show", "mc", "pull", "info", "clean", "ssh", "init")
+COMMANDS = ("submit", "run", "sweep", "join", "mq", "mf", "ml", "mwb", "show", "mc", "pull", "info", "clean", "ssh", "init")
 
 
 def test_every_command_is_registered():
