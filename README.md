@@ -16,6 +16,12 @@ Needs `ssh`, `rsync` and `git` locally, and key-based ssh access to each
 cluster. The remote login shell must be bash, zsh or fish; csh and tcsh are
 not supported. Works on Linux and macOS.
 
+Tab completion (subcommands, flags, clusters, jobs, sweeps, dispatch queues and their runs), in `~/.zshrc`:
+
+```sh
+eval "$(~/.local/share/uv/tools/mslurm/bin/register-python-argcomplete --shell zsh mslurm mq mf mc mwb)"
+```
+
 ## Configure
 
 One entry per cluster in `~/.config/mslurm/clusters.yaml`. Only `host` is
@@ -94,6 +100,44 @@ and never synced again, with the project imported from the job dir (`PYTHONPATH`
 `MSLURM_TASK` (`<arrayjob>_<task>` or the job id, stable across requeues) and `MSLURM_QOS` for resuming
 preempted runs, and `--requeue --open-mode=append`. `-q` is dropped on clusters whose `qos_choices` lack it;
 `array_limit` caps how many agents of one sweep run at once.
+
+## Dispatching a queue of runs
+
+`mslurm dispatch` feeds the runs of wandb grid sweeps to a cluster's pools and keeps them full by itself: fill the
+guaranteed QOS up to its slots, and send a run to a preemptible QOS only when that finishes it sooner than waiting for
+a guaranteed slot. Pools are set per cluster in `clusters.yaml`; you choose the numbers, mslurm never invents them:
+
+```yaml
+    pools:
+      - {qos: normal, slots: 10}                          # counts all your normal jobs, any project
+      - {qos: scavenger, slowdown: 1.25, max_pending: 0}  # only while none of your scavenger jobs is pending
+```
+
+```sh
+mslurm dispatch init -M ias --runtime 6.5h -c 5 --on-done 'rm -rf ~/data/states/{job}' a.yaml b.yaml
+mslurm dispatch run NAME          # background loop, one pass a minute; --fg to stay in the terminal
+mslurm dispatch status [NAME]     # queues, or one queue's submitted and failed runs (-a: all)
+mslurm dispatch dry NAME          # one pass that prints what it would do
+mslurm dispatch stop NAME         # after the current pass; jobs keep running (restart: stop + run)
+mslurm dispatch retry NAME --failed --code --delete-wandb   # after a bug fix: queue failed runs again on new code
+```
+
+- `init` expands every grid point of the sweep files into one ordered queue: seed keys change slowest, then the other
+  keys in YAML order, then the file (`--order k1,k2,yaml` to choose). So all configs finish seed 1 before seed 2.
+  Keys that differ between configs but must change together (one arm = several values) go into separate files.
+  It creates one wandb sweep per file (or `--sweep ent/proj/id` for all), pins the git tree as it is now and uploads it.
+  Every run is submitted like `mslurm join SWEEP -M CLUSTER -q QOS -J NAME -- key=value ...` from that snapshot.
+- Each pass: runs whose job left squeue become done (COMPLETED) or failed (sacct, else the `mslurm.exit` file);
+  failed runs are not retried, as with `join`. `--on-done` runs on the cluster for each finished or failed job.
+  A pending job of the queue in a preemptible pool (new, or requeued after preemption) is moved to a free guaranteed
+  slot with `scontrol update qos=`, keeping its job id so it resumes. Then each queued run, in order, takes the
+  option that finishes it soonest: a guaranteed slot (when it frees up + T) or the preemptible pool now
+  (slowdown x T). T is the median elapsed time of the queue's finished guaranteed runs (`--runtime` until then).
+- `retry` (dispatcher stopped) queues runs again: `-r RUN...` (cancelled first if submitted) and/or `--failed`;
+  `--code` pins the current git tree for everything submitted from now on; `--delete-wandb` deletes the old wandb
+  runs found in the jobs' output (asks first).
+- State, log and pid live in `~/.cache/mslurm/dispatch/NAME/`; its `queue.yaml` (clusters, runtime, hook,
+  resources) and the pools in clusters.yaml are re-read every pass.
 
 ## How a submit works
 

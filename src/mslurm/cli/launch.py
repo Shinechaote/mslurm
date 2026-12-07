@@ -61,10 +61,11 @@ def split(items: list[str]) -> list[tuple[str, int]]:
     return parsed
 
 
-def _submit(args, cluster_name: str, env: dict[str, str], name: str, array: str | None = None) -> None:
+def _submit(args, cluster_name: str, env: dict[str, str], name: str, array: str | None = None, snap=None):
     cfg = load_config()
     cluster = cfg.pick(cluster_name)
-    snap_root = ship.snapshot().root
+    snap = snap or ship.snapshot()
+    snap_root = snap.root
     job = os.path.join(snap_root, args.job)
     if not os.path.isfile(job):
         raise MslurmError(f"no job file {job} (see `mslurm run -h`)")
@@ -96,11 +97,18 @@ def _submit(args, cluster_name: str, env: dict[str, str], name: str, array: str 
     sub.sbatch = ["--requeue", "--open-mode=append", *args.sbatch]
     sub.follow = False
     sub.prelude = prelude
-    sub.rest = ["source", os.path.relpath(job), *args.rest]
-    submit.run(sub)
+    sub.snap = snap
+    sub.rest = ["source", os.path.relpath(job, os.path.join(snap.root, snap.subdir)), *args.rest]
+    return submit.submit(sub)
 
 
 def run_single(args) -> int:
+    single(args)
+    return 0
+
+
+def single(args, snap=None):
+    """One run (`args.sweep` set: joined to that sweep); (job, workdir), or None for --dry-run."""
     env = {"MSLURM_MODE": "run", "MSLURM_ARGS": shlex.join(args.rest)}
     if args.sweep:
         parts = args.sweep.split("/")
@@ -110,8 +118,7 @@ def run_single(args) -> int:
     if not args.rest:
         raise MslurmError("nothing to run: put the job file's arguments after `--`")
     name = args.name or _guess(args.rest)
-    _submit(args, args.cluster, env, name)
-    return 0
+    return _submit(args, args.cluster, env, name, snap=snap)
 
 
 def run_sweep(args) -> int:

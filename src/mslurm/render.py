@@ -155,11 +155,15 @@ def render_script(cluster: Cluster, res: Resources, command: list[str], *, code:
 
 # The job runs in a subshell, so a job file that `exec`s still returns here. The final `[status] Run:` line and
 # mslurm.exit.<task> (exit code, or TERM when Slurm stopped it) let watchers tell how a job ended without sacct.
-# A requeued task deletes its old exit file and announces the restart.
+# A requeued task that already finished exits at once; otherwise it deletes its old exit file and announces the restart.
 STATUS_START = """\
 MSLURM_TASK=${SLURM_ARRAY_JOB_ID:+${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}}
 export MSLURM_TASK=${MSLURM_TASK:-$SLURM_JOB_ID}
 mslurm_exit="$MSLURM_JOB_DIR/mslurm.exit.$MSLURM_TASK"
+if [ "${SLURM_RESTART_COUNT:-0}" -gt 0 ] && [ "$(cat "$mslurm_exit" 2>/dev/null)" = 0 ]; then
+    echo "[status] Run: finished exit=0 requeue=skipped restart=$SLURM_RESTART_COUNT"
+    exit 0
+fi
 rm -f "$mslurm_exit"
 if [ "${SLURM_RESTART_COUNT:-0}" -gt 0 ]; then echo "[status] Run: resumed restart=$SLURM_RESTART_COUNT"; fi
 mslurm_signal=""

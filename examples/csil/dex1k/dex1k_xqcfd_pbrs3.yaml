@@ -1,0 +1,80 @@
+project: image_based_csil
+name: dex1k xqcfd pbrs3
+program: csil/main.py
+method: grid
+command:
+- uv
+- run
+- --no-group
+- mimicgen
+- --group
+- dexmimicgen
+- ${program}
+- --base_config=configs/base_config.yaml
+- ${args_no_hyphens}
+parameters:
+  algorithm:
+    parameters:
+      pbrs_version:
+        value: v3_markov
+      pbrs_warmup_steps:
+        value: 6000
+      pbrs_gamma:
+        value: 1.0
+      pbrs_scale:
+        value: 3.0
+      step_cost:
+        value: 2
+      n_step:
+        value: 3
+      policy_learning_rate:
+        value: 1.0e-06
+      critic_learning_rate:
+        value: 0.0001
+      tau:
+        value: 0.005
+      max_grad_norm:
+        value: 1.0
+      pbrs_pretrain_before_critic:
+        value: true
+  networks:
+    parameters:
+      categorical_critic:
+        parameters:
+          min_v:
+            value: -10
+          max_v:
+            value: 8
+          num_bins:
+            value: 181
+      num_critics:
+        value: 10
+  environment:
+    parameters:
+      num_envs:
+        value: 4
+  checkpoints:
+    parameters:
+      reload_checkpoint:
+        value: false
+      saving_frequency:
+        value: 25000
+  logging:
+    parameters:
+      use_dashboard:
+        value: false
+  config_file:
+    values:
+    - configs/dexmimicgen_1k/xqcfd_coffee.yaml
+    - configs/dexmimicgen_1k/xqcfd_pouring.yaml
+    - configs/dexmimicgen_1k/xqcfd_threading.yaml
+    - configs/dexmimicgen_1k/xqcfd_three_piece_assembly.yaml
+    - configs/dexmimicgen_1k/xqcfd_box_cleanup.yaml
+    - configs/dexmimicgen_1k/xqcfd_drawer_cleanup.yaml
+  general:
+    parameters:
+      seed:
+        values:
+        - 1
+        - 2
+        - 3

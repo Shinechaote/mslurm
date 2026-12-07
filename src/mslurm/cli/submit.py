@@ -52,6 +52,15 @@ def add_resource_args(p):
 
 
 def run(args) -> int:
+    submitted = submit(args)
+    if submitted and args.follow:
+        ref, workdir = submitted
+        return logs.tail(Remote(load_config().get(ref.cluster)), ref, workdir, follow=True)
+    return 0
+
+
+def submit(args) -> tuple[JobRef, str] | None:
+    """Ship and sbatch as `run` does; (job, workdir), or None for --dry-run. `args.snap` pins the code snapshot."""
     cfg = load_config()
     cluster = cfg.pick(args.cluster)
     remote = Remote(cluster)
@@ -70,7 +79,7 @@ def run(args) -> int:
             raise MslurmError(f"--env expects KEY=VALUE, got '{item}'")
         env[key] = value
 
-    snap = ship.snapshot()
+    snap = getattr(args, "snap", None) or ship.snapshot()
     fallback = os.path.basename(snap.root)
     if args.name:
         name = args.name
@@ -110,7 +119,7 @@ def run(args) -> int:
         print(script_text, end="")
         print(f"# would run in {cluster.name}:{job_dir}/{snap.subdir}".rstrip("/"))
         print(f"# {shlex.join(sbatch_cmd)}")
-        return 0
+        return None
 
     if snap.dirty:
         warn(f"working tree has uncommitted changes; shipping them as snapshot {snap.short}")
@@ -141,9 +150,7 @@ def run(args) -> int:
                         if k in ("partition", "gres", "time", "array") and v)
     print(f"Submitted {ref}  {name}  {summary}".rstrip())
     print(f"  logs: mf {ref}    dir: {workdir}")
-    if args.follow:
-        return logs.tail(remote, ref, workdir, follow=True)
-    return 0
+    return ref, workdir
 
 
 def _sweep_of(env: dict[str, str]) -> str:

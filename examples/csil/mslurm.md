@@ -7,3 +7,6 @@
 - Preemption: requeued tasks replay `$CSIL_DATA_DIR/training_states/$MSLURM_TASK/args.txt` (same wandb run and sweep params). With `-q scavenger`, run/join get `checkpoints.training_state_minutes=30`; sweeps must set it in the yaml or preempted runs restart from scratch.
 - Resources: cluster defaults are fine; locally the 16 GB GPU can't fit the dex can-sort config.
 - Status lines (`mslurm watch --progress`): `[status] Eval: params=bc|best|final round=I/5 left=N success=X` after each final-eval round; the closing `[status] Run: ...` line comes from mslurm.
+- Dispatch queues: `dex1k/` holds the dex 1k sweep as one grid YAML per arm (7 arms x 6 tasks x 3 seeds = 126 runs),
+  `mslurm dispatch init -M ias --runtime 6.5h -c 5 --on-done 'rm -rf ~/csil_data/training_states/{job}' examples/csil/dex1k/dex1k_{csil_base,csil_sc2,csil_pbrs3_sc2,csil_pbrs6.1,xqcfd_base,xqcfd_pbrs3,xqcfd_pbrs6.1}.yaml`
+  (file order = arm order). `-c 5` sizes memory (ias: 12G per cpu); never pass `--mem` there.

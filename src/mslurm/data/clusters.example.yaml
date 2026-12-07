@@ -50,3 +50,11 @@ clusters:
     # Extra environment for every job.
     env:
       WANDB_MODE: online
+
+    # Where `mslurm dispatch` may put runs. `slots`: a guaranteed pool, counting all your jobs in that QOS (or all
+    # your jobs here, without qos). `slowdown`: a preemptible pool, used when a run finishes sooner there
+    # (slowdown x the runtime) than by waiting for a guaranteed slot, and only while at most `max_pending` of your
+    # jobs in it are pending. `runtime` overrides the queue's `--runtime` until a run has finished in that pool.
+    pools:
+      - {qos: normal, slots: 10}
+      - {qos: scavenger, slowdown: 1.25, max_pending: 0}

@@ -53,6 +53,8 @@ class Cluster:
     qos_choices: tuple[str, ...] | None = None
     # Most array tasks of one `mslurm sweep` running at once (`%N`), e.g. 1 on a one-GPU machine.
     array_limit: int | None = None
+    # `mslurm dispatch` pools as written in clusters.yaml; parsed by mslurm.dispatch.parse_pools.
+    pools: tuple = ()
 
     @property
     def local(self) -> bool:
@@ -97,7 +99,7 @@ class Config:
 
 _CLUSTER_KEYS = {
     "host", "user", "scratch", "account", "qos", "partition", "gpus", "setup", "defaults", "env", "qos_choices",
-    "array_limit",
+    "array_limit", "pools",
 }
 
 
@@ -158,6 +160,7 @@ def _parse_cluster(name: str, spec: dict) -> Cluster:
         env=env,
         qos_choices=None if spec.get("qos_choices") is None else tuple(str(q) for q in spec["qos_choices"]),
         array_limit=int(spec["array_limit"]) if spec.get("array_limit") else None,
+        pools=tuple(spec.get("pools") or ()),
     )
 
 

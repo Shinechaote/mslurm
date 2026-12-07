@@ -64,3 +64,19 @@ def test_mq_filters_like_squeue():
     assert matches(Job("7_3", "train", "RUNNING", "p"), args)
     assert not matches(Job("17", "train", "RUNNING", "p"), args)
     assert matches(Job("1", "x", "RUNNING", "p"), build_parser().parse_args(["mq", "-t", "all"]))
+
+
+def test_completion_offers_queues_and_their_runs(monkeypatch, tmp_path):
+    import json
+
+    from mslurm import complete
+
+    (tmp_path / "q1").mkdir()
+    (tmp_path / "q1" / "state.json").write_text(json.dumps({"runs": [{"name": "q1_a_s1", "status": "done"}]}))
+    monkeypatch.setattr(complete, "DISPATCH_ROOT", str(tmp_path))
+    parser = build_parser()
+    dispatch = next(a for a in parser._actions if a.dest == "command").choices["dispatch"]
+    retry = next(a for a in dispatch._actions if a.dest == "action").choices["retry"]
+    by_dest = {a.dest: a for a in retry._actions}
+    assert by_dest["name"].completer() == ["q1"]
+    assert by_dest["runs"].completer(parsed_args=type("A", (), {"name": "q1"})()) == {"q1_a_s1": "done"}
