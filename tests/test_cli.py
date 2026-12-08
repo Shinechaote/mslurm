@@ -1,7 +1,7 @@
 from mslurm.__main__ import build_parser
 from mslurm.cli.clean import _script
 
-COMMANDS = ("submit", "run", "sweep", "join", "mq", "mf", "ml", "mwb", "show", "mc", "pull", "info", "clean", "ssh", "init")
+COMMANDS = ("submit", "run", "sweep", "join", "mq", "ms", "mf", "ml", "mwb", "show", "mc", "pull", "info", "clean", "ssh", "init")
 
 
 def test_every_command_is_registered():
@@ -80,3 +80,17 @@ def test_completion_offers_queues_and_their_runs(monkeypatch, tmp_path):
     by_dest = {a.dest: a for a in retry._actions}
     assert by_dest["name"].completer() == ["q1"]
     assert by_dest["runs"].completer(parsed_args=type("A", (), {"name": "q1"})()) == {"q1_a_s1": "done"}
+
+
+def test_ms_orders_running_then_pending_by_start_and_says_how_far_off():
+    from datetime import datetime
+
+    from mslurm.cli.starts import ordered, parse, relative, start_time
+
+    a = parse("7|x|PENDING|p|N/A|1:00:00|(Priority)\n5|x|RUNNING|p|2026-01-01T08:00:00|4:00:00|node1\n")
+    b = parse("9|y|PENDING|p|2026-01-01T12:30:00|1:00:00|(Resources)\n")
+    assert [(n, j["id"]) for n, j in ordered({"a": a, "b": b})] == [("a", "5"), ("b", "9"), ("a", "7")]
+    now = datetime(2026, 1, 1, 10, 0)
+    assert relative(start_time("2026-01-01T12:30:00"), now) == "in 2h 30m"
+    assert relative(start_time("2025-12-29T08:00:00"), now) == "3d 2h ago"
+    assert relative(start_time("N/A"), now) == ""

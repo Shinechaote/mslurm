@@ -30,6 +30,7 @@ Issues = "https://github.com/huterguier/mslurm/issues"
 [project.scripts]
 mslurm = "mslurm.__main__:main"
 mq = "mslurm.__main__:mq"
+ms = "mslurm.__main__:ms"
 mf = "mslurm.__main__:mf"
 ml = "mslurm.__main__:ml"
 mc = "mslurm.__main__:mc"
