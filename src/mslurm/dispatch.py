@@ -25,6 +25,8 @@ from mslurm.ssh import sh_path
 SEP = "__MSLURM_DISPATCH__"
 WAIT_STATES = ACTIVE_STATES | {"PREEMPTED"}  # a job in one of these may still come back
 MIN_LEFT = 0.05  # a running job past its expected runtime still holds its slot for this share of T
+HELD_STATES = {"REQUEUE_HOLD"}  # Slurm holds a job that was requeued too often (e.g. preempted again and again)
+COOLDOWN = 3600.0  # seconds a pool gets no new runs after one of the queue's jobs in it was held
 
 
 @dataclass
@@ -116,6 +118,27 @@ def grid(spec: dict) -> list[tuple[str, list]]:
 
     walk(spec.get("parameters"), "")
     return out
+
+
+def merge_specs(specs: list[dict], name: str) -> dict:
+    """One grid sweep spec whose parameters are the union of the specs' values, so all their runs fit one sweep."""
+    projects = {s.get("project") for s in specs}
+    if len(projects) > 1:
+        raise MslurmError(f"the sweep files name different projects ({', '.join(map(str, projects))}); "
+                          "one wandb sweep cannot span them")
+    flat: dict[str, list] = {}
+    for spec in specs:
+        for key, values in grid(spec):
+            seen = flat.setdefault(key, [])
+            seen += [v for v in values if v not in seen]
+    params: dict = {}
+    for key, values in flat.items():
+        node = params
+        *parents, leaf = key.split(".")
+        for p in parents:
+            node = node.setdefault(p, {"parameters": {}})["parameters"]
+        node[leaf] = {"value": values[0]} if len(values) == 1 else {"values": values}
+    return {**specs[0], "name": name, "parameters": params}
 
 
 def arg(key: str, value) -> str:
@@ -266,11 +289,34 @@ def durations(pools: list[Pool], runs: list[dict], runtime: float) -> dict[str, 
     return out
 
 
+def cool_down(pools: list[Pool], jobs: dict[str, list[Live]], runs: list[dict], cooldowns: dict[str, float],
+              now: float) -> tuple[dict[str, float], list[str]]:
+    """(cooldowns {pool label: until}, runs to release). A held job of the queue starts a COOLDOWN on its pool; when
+    it is over, the runs held in that pool are released and the cooldown ends."""
+    cooldowns = dict(cooldowns)
+    release = []
+    for r in runs:
+        if r["status"] != "submitted" or r.get("cluster") not in jobs:
+            continue
+        job = next((j for j in jobs[r["cluster"]] if j.id == r["job"]), None)
+        if job is None or job.state not in HELD_STATES:
+            continue
+        pool = next((p for p in pools if p.holds(r["cluster"], job)), None)
+        if pool is None:
+            continue
+        if pool.label not in cooldowns:
+            cooldowns[pool.label] = now + COOLDOWN
+        elif cooldowns[pool.label] <= now:
+            release.append(r["name"])
+    return {k: v for k, v in cooldowns.items() if v > now}, release
+
+
 def decide(pools: list[Pool], jobs: dict[str, list[Live]], runs: list[dict], dur: dict[str, float],
-           now: float) -> list[Action]:
+           now: float, cooled: frozenset[str] = frozenset()) -> list[Action]:
     """What to do this pass. `jobs` holds my live jobs of every cluster that answered; pools on other clusters get
     nothing. Runs are dicts with name, status (queued | submitted | done | failed) and, once submitted, cluster and
-    job. Only queued runs are ever submitted, so failed runs are not retried."""
+    job. Only queued runs are ever submitted, so failed runs are not retried. Preemptible pools in `cooled` get no
+    new runs."""
     slots: dict[str, list[float]] = {}
     pending: dict[str, int] = {}
     for p in pools:
@@ -312,7 +358,7 @@ def decide(pools: list[Pool], jobs: dict[str, list[Live]], runs: list[dict], dur
         guaranteed = None
         for p in pools:
             if p.preemptible:
-                if p.label not in pending or pending[p.label] > p.max_pending:
+                if p.label not in pending or pending[p.label] > p.max_pending or p.label in cooled:
                     continue
                 cand = (now + dur[p.label], p, None)
             elif slots.get(p.label):

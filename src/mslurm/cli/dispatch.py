@@ -1,7 +1,7 @@
 """mslurm dispatch: feed the runs of wandb grid sweeps to the pools of some clusters, keeping them full.
 
-`init` expands the sweep YAMLs into an ordered run list (seed outermost by default), creates the wandb sweeps and pins
-the code snapshot. `run` starts a background loop that, once a minute and with one ssh per cluster, marks finished
+`init` expands the sweep YAMLs into an ordered run list (seed outermost by default), creates one wandb sweep for all of
+them and pins the code snapshot. `run` starts a background loop that, once a minute and with one ssh per cluster, marks finished
 runs, runs the `--on-done` hook for them, promotes pending preemptible jobs to free guaranteed slots and submits
 queued runs where they finish soonest (see mslurm.dispatch). Everything lives in ~/.cache/mslurm/dispatch/NAME/.
 """
@@ -14,9 +14,11 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -27,7 +29,9 @@ from mslurm import MslurmError, ship
 from mslurm.cli import launch
 from mslurm.cli.common import load_config
 from mslurm.config import CACHE_DIR
-from mslurm.dispatch import SEP, Pool, decide, durations, expand, parse_poll, parse_pools, poll_script, settle
+from mslurm.dispatch import (
+    SEP, Pool, cool_down, decide, durations, expand, merge_specs, parse_poll, parse_pools, poll_script, settle,
+)
 from mslurm.slurm import parse_duration
 from mslurm.ssh import Remote, RemoteError
 from mslurm.table import format_table
@@ -52,7 +56,7 @@ def add_parser(sub):
     q.add_argument("--order", help="keys changing slowest first, comma separated; `yaml` is the sweep file "
                    "(default: seed keys, then the other keys in YAML order, then the file)")
     q.add_argument("--sweep", help="join every run to this existing sweep (entity/project/id) instead of creating one "
-                   "sweep per YAML")
+                   "sweep for the queue")
     q.add_argument("--on-done", default="", help="shell command run on the job's cluster once a run is done or "
                    "failed; {job} {name} {cluster} are filled in")
     q.add_argument("--name", help="queue name (default: the first YAML's name)")
@@ -78,6 +82,12 @@ def add_parser(sub):
     q = dsub.add_parser("stop", help="stop the dispatcher after its current pass (jobs keep running)")
     q.add_argument("name")
     q.set_defaults(run=run_stop)
+
+    q = dsub.add_parser("terminate", help="stop the dispatcher, cancel the queue's jobs and delete the queue "
+                        "(wandb runs stay)")
+    q.add_argument("name")
+    q.add_argument("-y", "--yes", action="store_true", help="do not ask first")
+    q.set_defaults(run=run_terminate)
 
     q = dsub.add_parser("retry", help="put runs back in the queue (dispatcher stopped), optionally with new code")
     q.add_argument("name")
@@ -185,12 +195,17 @@ def run_init(args) -> int:
     for cluster in settings["clusters"]:
         ship.ensure_uploaded(Remote(cfg.get(cluster)), snap, log=lambda m: print(m, flush=True))
     if args.sweep:
-        ids = [args.sweep] * len(sweeps)
+        sweep = args.sweep
+    elif len(sweeps) == 1:
+        sweep = launch.create_sweep(args.yamls[0])
     else:
-        ids = []
-        for path in args.yamls:
-            ids.append(launch.create_sweep(path))
-            print(f"created sweep {ids[-1]} from {path}")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            yaml.safe_dump(merge_specs([spec for _, spec in sweeps], name), f, sort_keys=False)
+            f.flush()
+            sweep = launch.create_sweep(f.name)
+    if not args.sweep:
+        print(f"created sweep {sweep} for {len(sweeps)} sweep file(s)")
+    ids = [sweep] * len(sweeps)
     settings["sweeps"] = [{"yaml": os.path.abspath(p), "sweep": s} for p, s in zip(args.yamls, ids)]
     state = {
         "snapshot": asdict(snap),
@@ -279,6 +294,28 @@ def _hooks(settings: dict, runs: list[dict], answers: dict, dry: bool, say) -> N
             print(line, flush=True)
 
 
+def _requeue(run: dict) -> None:
+    """Put a run back in the queue, keeping where it ran before in its history."""
+    old = {k: run.get(k) for k in ("cluster", "job", "pool", "final_state") if run.get(k)}
+    for key in list(run):
+        if key not in ("name", "args", "sweep", "history"):
+            del run[key]
+    run["status"] = "queued"
+    run.setdefault("history", []).append(old)
+
+
+def _release(cfg, run: dict, say) -> None:
+    """Release a held job so it is requeued; if Slurm refuses, cancel it and queue the run again."""
+    remote = Remote(cfg.get(run["cluster"]))
+    job = f"{run['cluster']}:{run['job']}"
+    if remote.run(f"scontrol release {run['job']}", check=False, timeout=60).returncode == 0:
+        say("released", run=run["name"], job=job)
+        return
+    remote.run(f"scancel {run['job']}", check=False, timeout=60)
+    _requeue(run)
+    say("requeued", run=run["name"], job=job, note="release_failed_cancelled")
+
+
 def _submit(settings: dict, state: dict, run: dict, pool: Pool) -> tuple[str, str]:
     parser = argparse.ArgumentParser()
     launch.add_parser(parser.add_subparsers())
@@ -323,10 +360,28 @@ def step(name: str, dry: bool = False) -> dict:
     if not dry:
         _save(name, state)
 
+    by_name = {r["name"]: r for r in runs}
+    live = {c: a[0] for c, a in answers.items()}
+    old = state.get("cooldowns", {})
+    cooldowns, release = cool_down(pools, live, runs, old, now)
+    for label in cooldowns.keys() - old.keys():
+        say("cooldown", pool=label, until=time.strftime("%H:%M", time.localtime(cooldowns[label])))
+    for run_name in release:
+        if dry:
+            print(f"would release {run_name}")
+            continue
+        try:
+            _release(cfg, by_name[run_name], say)
+        except (RemoteError, subprocess.TimeoutExpired) as exc:
+            log("error", run=run_name, action="release")
+            print(str(exc), flush=True)
+    if not dry:
+        state["cooldowns"] = cooldowns
+        _save(name, state)
+
     dur = durations(pools, runs, parse_duration(str(settings["runtime"])))
     by_label = {p.label: p for p in pools}
-    by_name = {r["name"]: r for r in runs}
-    for action in decide(pools, {c: a[0] for c, a in answers.items()}, runs, dur, now):
+    for action in decide(pools, live, runs, dur, now, frozenset(cooldowns)):
         r, pool = by_name[action.run], by_label[action.pool]
         if dry:
             print(f"would {action.kind} {action.run} -> {action.pool} {action.note}".rstrip())
@@ -395,12 +450,14 @@ def run_loop(args) -> int:
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
     log("started", queue=args.name, pid=os.getpid())
+    _sweep_state(_load(args.name)[1], "--resume")
     try:
         while not stopping:
             try:
                 counts = step(args.name)
                 if not counts["queued"] and not counts["submitted"]:
                     log("finished", **counts)
+                    _sweep_state(_load(args.name)[1], "--stop")
                     break
             except Exception as exc:  # ssh hiccups, a broken clusters.yaml edit: report and try again next pass
                 log("error", kind=type(exc).__name__)
@@ -436,6 +493,24 @@ def run_stop(args) -> int:
             return 0
         time.sleep(1)
     raise MslurmError(f"pid {pid} still runs after 10 minutes")
+
+
+def run_terminate(args) -> int:
+    _, state = _load(args.name)
+    live = [r for r in state["runs"] if r["status"] == "submitted"]
+    print(f"queue {args.name}: {len(live)} submitted job(s) to cancel, then the queue is deleted")
+    if not args.yes and input("terminate it? [y/N] ").strip().lower() != "y":
+        return 1
+    run_stop(args)
+    cfg = load_config()
+    for cluster in sorted({r["cluster"] for r in live}):
+        ids = " ".join(r["job"] for r in live if r["cluster"] == cluster)
+        Remote(cfg.get(cluster)).run(f"scancel {ids}", check=False)
+        print(f"cancelled {cluster}: {ids}")
+    _sweep_state(state, "--cancel")
+    shutil.rmtree(qdir(args.name))
+    print(f"deleted queue {args.name}")
+    return 0
 
 
 def run_restart(args) -> int:
@@ -482,12 +557,7 @@ def run_retry(args) -> int:
             print("no wandb run links in the jobs' output")
 
     for r in chosen:
-        old = {k: r.get(k) for k in ("cluster", "job", "pool", "final_state") if r.get(k)}
-        for key in list(r):
-            if key not in ("name", "args", "sweep", "history"):
-                del r[key]
-        r["status"] = "queued"
-        r.setdefault("history", []).append(old)
+        _requeue(r)
     _save(args.name, state)
     print(f"{len(chosen)} run(s) queued again; start the dispatcher with `mslurm dispatch run {args.name}`")
     return 0
@@ -517,6 +587,15 @@ def _delete_wandb(root: str, paths: list[str]) -> None:
         raise MslurmError("deleting the wandb runs failed (see above); the runs were not queued again")
 
 
+def _sweep_state(state: dict, flag: str) -> None:
+    """Set every sweep of the queue to a wandb state (--resume: running, --stop: finished, --cancel: cancelled)."""
+    for sweep in sorted({r["sweep"] for r in state["runs"]}):
+        proc = subprocess.run(["uv", "run", "--no-sync", "wandb", "sweep", flag, sweep], cwd=state["snapshot"]["root"],
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            print(f"wandb sweep {flag} {sweep} failed:\n{proc.stdout}{proc.stderr}", flush=True)
+
+
 def run_dry(args) -> int:
     step(args.name, dry=True)
     return 0
@@ -541,6 +620,8 @@ def run_status(args) -> int:
     print(f"queue {args.name}: dispatcher {'pid ' + str(pid) if pid else 'stopped'}, code {state['snapshot']['tree'][:10]}"
           f", clusters {','.join(settings['clusters'])}")
     print("  ".join(f"{k}={sum(r['status'] == k for r in runs)}" for k in STATUSES))
+    for label, until in state.get("cooldowns", {}).items():
+        print(f"cooldown {label} until {time.strftime('%H:%M', time.localtime(until))}")
     with contextlib.suppress(MslurmError):
         dur = durations(_pools(settings), runs, parse_duration(str(settings["runtime"])))
         print("T: " + "  ".join(f"{label}={v / 3600:.1f}h" for label, v in dur.items()))

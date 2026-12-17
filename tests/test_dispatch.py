@@ -2,7 +2,7 @@ import pytest
 
 from mslurm import MslurmError
 from mslurm.dispatch import (
-    SEP, Action, Live, decide, durations, expand, labels, parse_poll, parse_pools, poll_script, settle,
+    SEP, Action, Live, decide, durations, expand, labels, merge_specs, parse_poll, parse_pools, poll_script, settle,
 )
 
 H = 3600.0
@@ -170,6 +170,24 @@ def test_expand_several_files_round_robin_and_explicit_order():
         expand([("x", {"method": "random", "parameters": {}})])
 
 
+def test_merge_specs_unions_values_into_one_sweep():
+    other = {"method": "grid", "parameters": {
+        "algorithm": {"parameters": {"step_cost": {"value": 2}, "refine": {"value": False},
+                                     "modality": {"value": "residual"}}},
+        "general": {"parameters": {"seed": {"values": [1, 2]}}},
+    }}
+    merged = merge_specs([{**SWEEP, "project": "p"}, {**other, "project": "p"}], "queue")
+    assert merged["name"] == "queue" and merged["project"] == "p"
+    assert merged["parameters"] == {
+        "algorithm": {"parameters": {"step_cost": {"values": [0, 2]}, "refine": {"values": [True, False]},
+                                     "modality": {"value": "residual"}}},
+        "config_file": {"values": ["configs/a.yaml", "configs/b.yaml"]},
+        "general": {"parameters": {"seed": {"values": [1, 2]}}},
+    }
+    with pytest.raises(MslurmError):
+        merge_specs([{**SWEEP, "project": "p"}, {**other, "project": "q"}], "queue")
+
+
 def test_retry_queues_failed_runs_again_and_keeps_their_history(monkeypatch, tmp_path):
     import argparse
     import json
@@ -203,3 +221,23 @@ def test_labels_are_compact():
     assert labels("general.seed", [1, 2]) == ["s1", "s2"]
     assert labels("algorithm.pu_eta", [0.5, 1e-06]) == ["pu_eta0.5", "pu_eta1.0e-06"]
     assert labels("algorithm.mode", ["fast", "slow"]) == ["fast", "slow"]
+
+
+def test_held_job_cools_its_pool_down_then_is_released():
+    from mslurm.dispatch import COOLDOWN, cool_down
+
+    runs = [{"name": "h", "status": "submitted", "cluster": "ias", "job": "7"}, *queued(2)]
+    jobs = {"ias": running(10) + [Live("7", "scavenger", "REQUEUE_HOLD")]}
+    cooldowns, release = cool_down(POOLS, jobs, runs, {}, NOW)
+    assert cooldowns == {"ias/scavenger": NOW + COOLDOWN} and release == []
+    assert decide(POOLS, jobs, runs, DUR, NOW, frozenset(cooldowns)) == []
+    assert cool_down(POOLS, jobs, runs, cooldowns, NOW + COOLDOWN / 2) == (cooldowns, [])
+    assert cool_down(POOLS, jobs, runs, cooldowns, NOW + COOLDOWN) == ({}, ["h"])
+
+
+def test_cooldown_outlives_the_held_job_and_ignores_other_projects():
+    from mslurm.dispatch import cool_down
+
+    jobs = {"ias": [Live("9", "scavenger", "REQUEUE_HOLD")]}
+    assert cool_down(POOLS, jobs, queued(1), {}, NOW) == ({}, [])
+    assert cool_down(POOLS, jobs, queued(1), {"ias/scavenger": NOW + 1}, NOW) == ({"ias/scavenger": NOW + 1}, [])

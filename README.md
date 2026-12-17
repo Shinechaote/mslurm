@@ -127,7 +127,8 @@ mslurm dispatch retry NAME --failed --code --delete-wandb   # after a bug fix: q
 - `init` expands every grid point of the sweep files into one ordered queue: seed keys change slowest, then the other
   keys in YAML order, then the file (`--order k1,k2,yaml` to choose). So all configs finish seed 1 before seed 2.
   Keys that differ between configs but must change together (one arm = several values) go into separate files.
-  It creates one wandb sweep per file (or `--sweep ent/proj/id` for all), pins the git tree as it is now and uploads it.
+  It creates one wandb sweep for the whole queue, named after it, whose grid is the union of the files' values (or
+  `--sweep ent/proj/id` to join an existing one), pins the git tree as it is now and uploads it.
   Every run is submitted like `mslurm join SWEEP -M CLUSTER -q QOS -J NAME -- key=value ...` from that snapshot.
 - Each pass: runs whose job left squeue become done (COMPLETED) or failed (sacct, else the `mslurm.exit` file);
   failed runs are not retried, as with `join`. `--on-done` runs on the cluster for each finished or failed job.
@@ -135,9 +136,15 @@ mslurm dispatch retry NAME --failed --code --delete-wandb   # after a bug fix: q
   slot with `scontrol update qos=`, keeping its job id so it resumes. Then each queued run, in order, takes the
   option that finishes it soonest: a guaranteed slot (when it frees up + T) or the preemptible pool now
   (slowdown x T). T is the median elapsed time of the queue's finished guaranteed runs (`--runtime` until then).
+- A job of the queue that Slurm holds after too many requeues (`REQUEUE_HOLD`, e.g. preempted again and again)
+  puts its pool on a 1 h cooldown: a preemptible pool gets no new runs meanwhile. Afterwards the held jobs of that
+  pool are released (`scontrol release`, same job id, so they resume); a job Slurm will not release is cancelled
+  and its run queued again.
 - `retry` (dispatcher stopped) queues runs again: `-r RUN...` (cancelled first if submitted) and/or `--failed`;
   `--code` pins the current git tree for everything submitted from now on; `--delete-wandb` deletes the old wandb
   runs found in the jobs' output (asks first).
+- The sweep's wandb state follows the dispatcher: running while `run` loops, finished once every run is done or
+  failed, cancelled after `terminate`. `stop` leaves it as it is, since the jobs keep running.
 - State, log and pid live in `~/.cache/mslurm/dispatch/NAME/`; its `queue.yaml` (clusters, runtime, hook,
   resources) and the pools in clusters.yaml are re-read every pass.
 
